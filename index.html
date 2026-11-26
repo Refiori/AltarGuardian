@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Хранитель Алтаря</title>
+<meta name="theme-color" content="#e3ede8">
+<link rel="stylesheet" href="citadel.css">
+
+</head>
+<body>
+<div id="scene" role="img" aria-label="Остров с алтарём и крепостью"><canvas id="atlas-surface" aria-hidden="true"></canvas><canvas id="fortress-view"></canvas><svg aria-hidden="true"><g id="enemies"></g><use id="vision-enemy"></use></svg></div>
+<header class="top glass"><span class="crest"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="m12 2 6 9-6 11-6-11z M12 2v20 M6 11h12"/></svg></span><div><h1>Хранитель Алтаря</h1><div class="day"><span id="phase">День</span> <b id="day-count">1</b> из 30 <i></i> <span id="weather-name"></span></div></div></header>
+<nav class="zoom glass" aria-label="Осмотр сцены"><button id="farther" aria-label="Отдалить">−</button><button id="zoom-home" title="Вернуть исходный вид"><span id="zoom-value">100%</span></button><button id="closer" aria-label="Приблизить">+</button></nav>
+<p id="notice" role="status"></p>
+<aside class="recon glass" aria-label="Разведка"><details open><summary><span class="eyebrow">Разведка</span><strong id="enemy-name"></strong></summary>
+<p id="wave-info"></p><div class="comparison"><span>Сила волны <b id="power-stat"></b></span><span>Оборона <b id="defense-stat"></b></span></div>
+<p id="weather-effect"></p></details></aside>
+<main class="dock glass" aria-label="Управление крепостью">
+<div class="resources"><div class="wall"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M12 2 4 5v6c0 5 3.5 8.3 8 11 4.5-2.7 8-6 8-11V5z M8 12l3 3 5-6"/></svg><label for="wall-meter">Стены</label> <meter id="wall-meter" min="0" max="100" value="100"></meter><b id="wall-value">100</b></div>
+<div class="stock"><span>Мана <b id="mana-count"></b></span><span>Провизия <b id="supplies-count"></b></span><span>Материя <b id="fragments-count"></b></span><span>Стража <b id="guard-strength"></b></span></div></div>
+<div class="tactics"><span class="eyebrow">Тактика ночи</span><div class="segments" role="group" aria-label="Тактика ночи"><button data-stance="rampart">Бастионы</button><button data-stance="sortie">Вылазка</button><button data-stance="ward">Оберег</button></div><span id="stance-effect"></span></div>
+<div id="action-panel" aria-label="Одно дневное действие"><button class="action-btn" onclick="game.handleAction('supply')"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M4 9h16l-2 11H6z M8 9l4-6 4 6 M9 12l1 5 M15 12l-1 5"/></svg><span>Сбор припасов<small>Провизия</small></span></button>
+<button class="action-btn" onclick="game.handleAction('fortify')"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M3 20V7h3v3h3V7h6v3h3V7h3v13z M10 20v-4a2 2 0 0 1 4 0v4"/></svg><span>Ремонт<small>15 маны</small></span></button>
+<button class="action-btn" onclick="game.handleAction('train')"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="m4 3 14 14-2 2L3 5z M6 18l12-14 3-1-1 4-12 13z M3 21l3-3 M17 18l3 3"/></svg><span>Обучение<small>10 маны · 5 еды</small></span></button>
+<button class="action-btn" onclick="game.handleAction('rest')"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M19 15a8 8 0 0 1-10-11A8.5 8.5 0 1 0 19 15z M17 3v5 M14.5 5.5h5"/></svg><span>Медитация<small>Мана</small></span></button>
+<button class="action-btn" onclick="game.handleAction('upgradeWall')"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M3 6h18v12H3z M3 12h18 M9 6v6 M16 12v6"/></svg><span>Кладка<small id="masonry-cost">22 материи</small></span></button>
+<button class="action-btn" onclick="game.handleAction('buildTurret')"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="m12 2 4 5-4 5-4-5z M8 13h8l2 7H6z"/></svg><span>Турель<small>25 материи</small></span></button>
+</div></main>
+<dialog id="event-dialog" aria-labelledby="event-title" aria-describedby="event-description"><section id="morning-event" hidden><h2 id="event-title" tabindex="-1"></h2><p id="event-description"></p><div id="event-options"></div></section></dialog>
+<div id="end-screen" role="dialog" aria-hidden="true"><h2 id="end-title"></h2><p id="end-text"></p><div id="end-stats"></div><button id="restart-btn" onclick="location.reload()">Играть снова</button></div>
+<div id="game-log" hidden></div><span id="wall-health" hidden></span><span id="day-progress-fill" hidden></span>
+<script src="game.js"></script><script src="atlas-renderer.js"></script><script src="fortress.js"></script>
+<script>
+(() => {
+    const byId = id => document.getElementById(id);
+    const dialog = byId('event-dialog');
+    const panel = byId('morning-event');
+    const meter = byId('wall-meter');
+    const notice = byId('notice');
+    if (typeof gameData === 'undefined' || !byId('scene').classList.contains('has-3d')) {
+        notice.textContent = 'Не удалось загрузить игру. Проверьте, что game.js и fortress.js лежат рядом с index.html.';
+        return;
+    }
+    function syncWall() {
+        byId('wall-value').textContent = Math.max(0,gameData.wallHealth);
+        meter.max = gameData.maxWallHealth;
+        meter.value = Math.max(0, gameData.wallHealth);
+        meter.setAttribute('aria-valuetext', meter.value + ' из ' + meter.max);
+    }
+    syncWall();
+    new MutationObserver(syncWall).observe(byId('wall-health'), {childList:true,subtree:true,characterData:true});
+    new MutationObserver(() => {
+        byId('phase').textContent = byId('scene').classList.contains('is-night') ? 'Ночь' : 'День';
+    }).observe(byId('scene'), {attributes:true,attributeFilter:['class']});
+    new MutationObserver(() => {
+        if (!panel.hidden && !dialog.open) {
+            notice.textContent = '';
+            dialog.showModal();
+            byId('event-title').focus();
+        } else if (panel.hidden && dialog.open) {
+            dialog.close();
+            document.querySelector('#action-panel button').focus();
+        }
+    }).observe(panel, {attributes:true,attributeFilter:['hidden']});
+    dialog.addEventListener('cancel', e => e.preventDefault());
+    let timer;
+    new MutationObserver(records => {
+        const messages = records.flatMap(record => [...record.addedNodes]).map(node => node.textContent.replace(/^>\s*/, ''));
+        const message = messages.find(msg => /Недостаточно|Стены повреждены|Алтарь показал|Вы успешно|голодают/i.test(msg));
+        if (!message || !panel.hidden) return;
+        notice.textContent = message;
+        clearTimeout(timer);
+        timer = setTimeout(() => { notice.textContent = ''; }, 3500);
+    }).observe(byId('game-log'), {childList:true});
+})();
+</script>
+<script>
+const recon=document.querySelector('.recon details');
+const compact=matchMedia('(max-width: 700px)');
+function fitRecon(){recon.open=!compact.matches;}
+fitRecon();compact.addEventListener('change',fitRecon);
+</script>
+</body></html>
