@@ -73,8 +73,9 @@ function showFloatingText(text, kind, left, top) {
 function playDayEffect(type, before) {
     switch (type) {
         case 'supply':
+            sceneElement.dataset.supplyStarted = performance.now();
             playSceneEffect('fx-supply', 1700);
-            showFloatingText('+20 провизии', 'supply', 24, 72);
+            showFloatingText('+'+(gameData.supplies-before.supplies)+' провизии', 'supply', 24, 72);
             break;
         case 'fortify': {
             const gain = gameData.wallHealth - before.wall;
@@ -84,7 +85,7 @@ function playDayEffect(type, before) {
         }
         case 'train':
             playSceneEffect('fx-train', 1700);
-            showFloatingText('+10 силы стражи', 'train', 50, 66);
+            showFloatingText('+'+(gameData.guardStrength-before.guards)+' силы стражи', 'train', 50, 66);
             break;
         case 'rest': {
             const gain = gameData.mana - before.mana;
@@ -96,6 +97,7 @@ function playDayEffect(type, before) {
 }
 
 function updateUI() {
+    updateForecast();
     document.getElementById('day-count').innerText = Math.min(gameData.day, gameData.maxDays);
     const daysDone = Math.min(gameData.day, gameData.maxDays + 1) - 1;
     document.getElementById('day-progress-fill').style.width = (daysDone / gameData.maxDays * 100) + '%';
@@ -113,9 +115,11 @@ function updateUI() {
 }
 
 // ===== Этап 9: Звук и музыка =====
-const audioCtx = new (window.AudioContext || window.windowAudioContext)();
+let audioCtx;
+document.addEventListener('pointerdown',()=>{const Context=window.AudioContext||window.webkitAudioContext;if(Context&&!audioCtx)audioCtx=new Context();audioCtx?.resume().catch(()=>{});},{once:true});
 
 function playSound(freq, type = 'sine', duration = 0.1, volume = 0.1) {
+    if(!audioCtx)return;
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.type = type;
@@ -162,59 +166,137 @@ function svgEl(name, attrs = {}) {
 }
 
 function setActionsEnabled(enabled) {
-    document.querySelectorAll('.action-btn').forEach(btn => { btn.disabled = !enabled; });
+    document.querySelectorAll('#action-panel .action-btn').forEach(btn => { btn.disabled = !enabled; });
+    document.querySelectorAll('[data-stance]').forEach(btn=>{btn.disabled=!enabled;});
 }
 
 // ===== Этап 5: Типы врагов и боссы =====
-function getEnemyType(day) {
-    if (day % 10 === 0) return 'boss';
-    const randVal = Math.random();
-    if (randVal < 0.2) return 'runner'; // Быстрые
-    if (randVal < 0.4) return 'armored'; // Бронированные
-    if (randVal < 0.6) return 'flyer';   // Летающие
-    return 'normal';
+const weatherTypes = {
+    clear: {name:'Ясно',effect:'clear',cover:0,food:0,guard:1,mana:0,hint:'Хорошая видимость'},
+    rain:  {name:'Ливень',effect:'rain',cover:.66,food:4,guard:1,mana:0,hint:'Сбор припасов −4'},
+    fog:   {name:'Туман',effect:'fog',cover:.46,food:0,guard:.78,mana:0,hint:'Сила стражи −22%'},
+    storm: {name:'Гроза',effect:'storm',cover:1,food:0,guard:1,mana:5,hint:'Щит расходует ещё 5 маны'},
+    frost: {name:'Снег',effect:'frost',cover:.5,food:0,guard:1,mana:0,hint:'На ночь нужно ещё 3 провизии'}
+};
+const bestiary = {
+    normal: {name:'Одноглаз',day:1,weight:1,wall:.58,color:'#a197ca',hint:'идёт на ворота'},
+    runner: {name:'Бегун',day:1,weight:.92,wall:.45,color:'#e4ab75',speed:1.55,hint:'обходит часть укреплений'},
+    goblin: {name:'Гоблин',day:2,weight:1,wall:.56,color:'#8baa61',hint:'утаскивает 3 провизии'},
+    flyer:  {name:'Крылан',day:3,weight:.94,wall:.29,color:'#bb80bb',hint:'перелетает через стены'},
+    armored:{name:'Латник',day:4,weight:1.12,wall:.64,color:'#a6bac6',hint:'сильнее обычного отряда'},
+    wisp:   {name:'Блуждающий огонь',day:5,weight:1.01,wall:.40,color:'#72dedc',hint:'высасывает 6 маны из щита'},
+    burrower:{name:'Норник',day:7,weight:.95,wall:.23,color:'#deaf6c',hint:'подкапывает основание стены'},
+    colossus:{name:'Базальтовый голем',day:9,weight:1.16,wall:.63,color:'#bd8f79',hint:'оставляет 7 урона стенам даже при победе'},
+    boss:   {name:'Владыка Пустоты',day:10,weight:1.30,wall:.51,color:'#df75c2',hint:'осада с эскортом'}
+};
+const stances = {
+    rampart:{name:'Бастионы',hint:'Стены дают на 30% больше обороны',wall:1.30,guard:1,mana:0},
+    sortie: {name:'Вылазка',hint:'Стража сильнее на 35%, стены слабее на 15%',wall:.85,guard:1.35,mana:0},
+    ward:   {name:'Оберег',hint:'Ещё 10 маны за 24 обороны. Защищает от огней и удара голема',wall:1,guard:1,mana:10}
+};
+let stance='rampart';
+let weatherBag=[], enemyBag=[], eventBag=[];
+function shuffle(values){
+    const order=values.slice();
+    for(let i=order.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[order[i],order[j]]=[order[j],order[i]];}
+    return order;
+}
+function drawWeather(day){
+    if(day===1)return 'clear';
+    if(!weatherBag.length)weatherBag=shuffle(Object.keys(weatherTypes));
+    if(weatherBag.length>1 && weatherBag.at(-1)===plannedWave.weather)weatherBag.unshift(weatherBag.pop());
+    return weatherBag.pop();
+}
+function getEnemyType(day){
+    if(day%10===0)return 'boss';
+    const eligible=Object.keys(bestiary).filter(k=>k!=='boss'&&bestiary[k].day<=day);
+    const debut=eligible.find(k=>bestiary[k].day===day && day>1);
+    if(debut)return debut;
+    if(!enemyBag.length)enemyBag=shuffle(eligible);
+    return enemyBag.pop();
+}
+function getEnemyStats(type){return bestiary[type];}
+function planWave(day){
+    const type=getEnemyType(day);
+    const allies=Object.keys(bestiary).filter(k=>k!=='boss'&&k!==type&&bestiary[k].day<=day);
+    const escort=day>=6&&allies.length?allies[Math.floor(Math.random()*allies.length)]:null;
+    return {type,escort,power:Math.round((43+day*2.8)*bestiary[type].weight+(escort?5:0)),
+        wallFactor:escort ? .25*bestiary[escort].wall+.75*bestiary[type].wall:bestiary[type].wall,ritualSupport:0,caravanSupport:0,weather:drawWeather(day)};
+}
+function forecast(){
+    const wave=plannedWave,weather=weatherTypes[wave.weather], tactic=stances[stance];
+    const contains=type=>type===wave.type||type===wave.escort;
+    const garrisonNeeds=Math.ceil(gameData.guardStrength/12)+(wave.weather==='frost'?3:0);
+    const guards=Math.max(0,gameData.guardStrength-Math.max(0,garrisonNeeds-gameData.supplies)*2);
+    const wardCost=stance==='ward'?10:0;
+    const wardActive=stance==='ward'&&gameData.mana>=wardCost;
+    const manaNeeds=Math.floor(wave.power*.08)+weather.mana+(contains('wisp')&&!wardActive?6:0);
+    const shieldPaid=Math.min(manaNeeds,Math.max(0,gameData.mana-(wardActive?wardCost:0)));
+    const defense=Math.floor(gameData.wallHealth*wave.wallFactor*tactic.wall+guards*weather.guard*tactic.guard+
+        shieldPaid*.8+(wardActive?24:0)+gameData.upgrades.turrets*10+wave.caravanSupport+wave.ritualSupport);
+    return {garrisonNeeds,wardActive,manaNeeds,shieldPaid,defense,
+        wear:(contains('colossus')&&!wardActive?7:0)+(wave.type==='boss'?4:0),
+        pillage:contains('goblin')?3:0};
+}
+function updateForecast(){
+    const weather=weatherTypes[plannedWave.weather], stats=bestiary[plannedWave.type], f=forecast();
+    document.getElementById('weather-name').textContent=weather.name;
+    document.getElementById('weather-effect').textContent=weather.hint;
+    document.getElementById('enemy-name').textContent=stats.name+(plannedWave.escort?' + '+bestiary[plannedWave.escort].name:'');
+    document.getElementById('wave-info').textContent=stats.hint+(plannedWave.escort?' · '+bestiary[plannedWave.escort].hint:'');
+    document.getElementById('power-stat').textContent=plannedWave.power;
+    document.getElementById('defense-stat').textContent=f.defense;
+    document.getElementById('stance-effect').textContent=stances[stance].hint+(stance==='ward'&&!f.wardActive?' · не хватает маны':'');
+    document.querySelectorAll('[data-stance]').forEach(btn=>btn.setAttribute('aria-pressed',String(btn.dataset.stance===stance)));
+    sceneElement.dataset.weather=plannedWave.weather;
+    document.getElementById('masonry-cost').textContent=(22+8*(gameData.upgrades.wallLevel-1))+' материи';
+}
+function enemyShape(type) {
+    return type === 'normal' ? '#enemy-shape' : `#enemy-${type}`;
 }
 
-function getEnemyStats(type, day) {
-    const basePower = 15 + (day * 2);
-    switch(type) {
-        case 'boss': return { power: basePower * 3, name: 'БОСС ПУСТОТЫ', color: '#ff00ff', health: 500 };
-        case 'runner': return { power: basePower * 0.7, name: 'Бегун', color: '#ffff00', speed: 1.5 };
-        case 'armored': return { power: basePower * 1.3, name: 'Танк', color: '#888888', defense: 10 };
-        case 'flyer': return { power: basePower * 0.9, name: 'Летун', color: '#00ffff', bypass: true };
-        default: return { power: basePower, name: 'Тень', color: '#ffffff' };
-    }
+function getEnemyCount(power) {
+    return Math.max(2, Math.min(8, Math.round(power / 12)));
 }
 
-async function sendWave(power) {
-    if (reduceMotion) return wait(300).then(() => []);
+function puff(x, y, color, size) {
+    const particle = svgEl('circle', { cx: x, cy: y, r: size, fill: color });
+    particle.style.transformBox = 'fill-box';
+    particle.style.transformOrigin = 'center';
+    enemiesLayer.appendChild(particle);
+    particle.animate(
+        [{ transform: 'scale(1)', opacity: .85 }, { transform: 'scale(4)', opacity: 0 }],
+        { duration: 500, easing: 'ease-out', fill: 'forwards' }
+    ).onfinish = () => particle.remove();
+}
 
-    const type = getEnemyType(gameData.day);
-    const stats = getEnemyStats(type, gameData.day);
-    const count = type === 'boss' ? 1 : getEnemyCount(power);
+async function sendWave({ type: leader, escort, power }) {
+    const count = leader === 'boss' ? 4 : getEnemyCount(power);
     const enemies = [];
     for (let i = 0; i < count; i++) {
+        const type=(escort && (leader==='boss'?i>0:i%3===2))?escort:leader;
+        const stats=bestiary[type];
         const fromLeft = i % 2 === 0;
         const row = i >> 1;
         const x = fromLeft ? 230 + row * 28 : 570 - row * 28;
-        const y = 304 + (row % 3) * 10;
+        const y = (type === 'flyer' ? 252 : 304) + (row % 3) * 10;
 
-        const g = svgEl('g');
+        const g = svgEl('g', { 'data-enemy': type, 'data-start': performance.now() + i * 90 });
         const body = svgEl('g', { class: 'enemy-body' });
         body.setAttribute('fill', stats.color);
-        body.appendChild(svgEl('use', { href: '#enemy-shape' }));
+        body.appendChild(svgEl('use', { href: enemyShape(type) }));
         g.appendChild(body);
         enemiesLayer.appendChild(g);
 
         const speedMult = stats.speed || 1;
-        g.animate([
+        if (!reduceMotion) g.animate([
             { transform: `translate(${fromLeft ? -40 : 840}px, ${y}px)`, opacity: 0 },
             { transform: `translate(${x}px, ${y}px)`, opacity: 1 }
         ], { duration: 1300 / speedMult, delay: i * 90, easing: 'ease-out', fill: 'both' });
 
         enemies.push({ g, x, y, type, stats });
     }
-    return wait(1300 + (count - 1) * 90 + 150).then(() => enemies);
+    return wait(reduceMotion ? 300 : 1300 + (count - 1) * 90 + 150).then(() => enemies);
 }
 
 function dissolveEnemies(enemies, color) {
@@ -243,7 +325,7 @@ function flyShard(fromX, fromY, delay) {
 
 // Атака отбита: щит вспыхивает, кристалл бьёт молниями, враги рассыпаются
 async function playDefense(enemies, onDone) {
-    if (reduceMotion) { onDone(); return wait(300); }
+    if (reduceMotion) { onDone(); await wait(300); clearEnemies(enemies); return; }
 
     playSceneEffect('fx-defend', 1300);
     await wait(250);
@@ -284,7 +366,7 @@ function debris(x, y, dir) {
 
 // Оборона прорвана: удар по стенам, тряска, красная вспышка, обломки
 async function playBreach(enemies, damage, onImpact) {
-    if (reduceMotion) { onImpact(); return wait(300); }
+    if (reduceMotion) { onImpact(); await wait(300); clearEnemies(enemies); return; }
 
     playSceneEffect('fx-hit', 900);
     onImpact();
@@ -298,6 +380,188 @@ async function playBreach(enemies, damage, onImpact) {
     dissolveEnemies(enemies, '#ff4d6d');
     await wait(900);
     clearEnemies(enemies);
+}
+
+function fireCaravanBolts(enemies) {
+    enemies.forEach((enemy, i) => {
+        const bolt = svgEl('line', {
+            x1: i % 2 === 0 ? 240 : 560,
+            y1: 150,
+            x2: enemy.x,
+            y2: enemy.y - 14,
+            class: 'bolt caravan-bolt'
+        });
+        bolt.style.animationDelay = `${i * 55}ms`;
+        enemiesLayer.appendChild(bolt);
+        setTimeout(() => bolt.remove(), 450 + i * 55);
+    });
+}
+
+// Утреннее событие разыгрывается перед обычным дневным действием.
+const eventPanel = document.getElementById('morning-event');
+const eventTitle = document.getElementById('event-title');
+const eventOptions = document.getElementById('event-options');
+const morningEvents = {
+    refugees: {
+        title:'Огни на переправе', description:'С той стороны реки пришли семьи каменщиков. За ночлег они готовы укрепить ворота.',
+        choices:[
+            {label:'Открыть амбары',detail:'8 провизии за ремонт 22 прочности.',cost:{resource:'supplies',amount:8},
+                apply(){gameData.wallHealth=Math.min(gameData.maxWallHealth,gameData.wallHealth+22);}},
+            {label:'Провести обоз в долину',detail:'Получить 5 провизии от старосты.',apply(){gameData.supplies+=5;}}
+        ]
+    },
+    spring: {
+        title:'Серебряный ключ',description:'В скале забил родник. Воду можно отвести к алтарю или в деревню.',
+        choices:[
+            {label:'Наполнить чашу алтаря',detail:'Восстановить 20 маны, до 100.',apply(){gameData.mana=Math.min(100,gameData.mana+20);}},
+            {label:'Оросить огороды',detail:'Получить 16 провизии.',apply(){gameData.supplies+=16;}}
+        ]
+    },
+    scouts: {
+        title:'Дозор на перевале',description:'Следопыты нашли тропу, по которой подходит авангард. Есть время для одной засады.',
+        choices:[
+            {label:'Снарядить засаду',detail:'6 провизии за ослабление волны на 18.',cost:{resource:'supplies',amount:6},
+                apply(){plannedWave.power=Math.max(1,plannedWave.power-18);}},
+            {label:'Вернуть дозор в крепость',detail:'Два разведчика остаются в гарнизоне: +4 к силе стражи.',apply(){gameData.guardStrength+=4;}}
+        ]
+    },
+    foundry: {
+        title:'Ночная плавка',description:'В кузнице осталось место для последней отливки. Мастеру нужны осколки материи.',
+        choices:[
+            {label:'Отлить турель',detail:'15 материи за постоянные +10 к обороне.',cost:{resource:'fragments',amount:15},
+                apply(){gameData.upgrades.turrets++;}},
+            {label:'Продать руду',detail:'Получить 5 материи.',apply(){gameData.fragments+=5;}}
+        ]
+    },
+    meteor: {
+        title: 'Упавшая звезда',
+        description: 'За стеной дымится кратер. Из трещин в камне пробивается фиолетовый свет.',
+        choices: [
+            {
+                label: 'Собрать осколки',
+                detail: '+8 материи. Ночью прилетят летуны: +25 к силе волны, учитывается половина прочности стен.',
+                apply() {
+                    gameData.fragments += 8;
+                    plannedWave.type = 'flyer';
+                    plannedWave.power += 25;
+                    plannedWave.wallFactor = 0.5; plannedWave.escort=null;
+                    sceneElement.dataset.event = 'meteor';
+                    logMessage('Вы собрали 8 материи. Свет из кратера привлекает летунов.');
+                }
+            },
+            {
+                label: 'Запечатать кратер',
+                detail: '−10 маны. Волна придёт в обычном составе.',
+                cost: { resource: 'mana', amount: 10 },
+                apply() {
+                    sceneElement.dataset.event = 'meteor-sealed';
+                    logMessage('Вы запечатали кратер за 10 маны. Свечение погасло.');
+                }
+            }
+        ]
+    },
+    caravan: {
+        title: 'Караван у ворот',
+        description: 'Торговцы с возами ищут припасы для дороги и безопасное место для ночлега.',
+        choices: [
+            {
+                label: 'Купить провизию',
+                detail: '−5 материи, +24 провизии. Караван продолжит путь.',
+                cost: { resource: 'fragments', amount: 5 },
+                apply() {
+                    gameData.supplies += 24;
+                    delete sceneElement.dataset.event;
+                    logMessage('Вы купили 24 провизии за 5 материи. Караван отправился дальше.');
+                }
+            },
+            {
+                label: 'Дать каравану ночлег',
+                detail: '+12 к обороне этой ночью. Провизия останется у торговцев.',
+                apply() {
+                    plannedWave.caravanSupport = 12;
+                    logMessage('Арбалетчики каравана помогут этой ночью. Оборона усилена на 12.');
+                }
+            }
+        ]
+    },
+    omen: {
+        title: 'Голос из алтаря',
+        description: 'Кристалл шепчет сквозь утренний звон. В его глубине проступает чья-то тень.',
+        choices: [
+            {
+                label: 'Вслушаться в кристалл',
+                detail: '−5 маны. Видение раскрывает слабость врага: +12 обороны этой ночью.',
+                cost: { resource: 'mana', amount: 5 },
+                apply() {
+                    const type = plannedWave.type;
+                    plannedWave.ritualSupport=12;
+                    document.getElementById('vision-enemy').setAttribute('href', enemyShape(type));
+                    sceneElement.dataset.event = 'vision';
+                    logMessage(`Алтарь показал, кто придёт ночью: ${getEnemyStats(type, gameData.day).name}.`);
+                }
+            },
+            {
+                label: 'Сберечь ману',
+                detail: 'Кристалл затихнет. Разведка сообщит силу волны.',
+                apply() {
+                    delete sceneElement.dataset.event;
+                    logMessage('Вы сберегли ману, и голос затих.');
+                }
+            }
+        ]
+    }
+};
+
+let plannedWave = planWave(gameData.day);
+let lastMorningEvent;
+
+function announceWave() {
+    logMessage(`Разведка сообщает: следующая волна будет иметь силу ${plannedWave.power}.`);
+}
+
+function triggerRandomEvent() {
+    const available = Object.keys(morningEvents).filter(type =>
+        type !== lastMorningEvent && (type !== 'meteor' || plannedWave.type !== 'boss')
+    );
+    if(!eventBag.some(key=>available.includes(key)))eventBag=shuffle(Object.keys(morningEvents));
+    const type=gameData.day===2?'meteor':eventBag.find(key=>available.includes(key));
+    eventBag=eventBag.filter(key=>key!==type);
+    const morningEvent = morningEvents[type];
+    lastMorningEvent = type;
+    sceneElement.dataset.event = type;
+    eventTitle.textContent = morningEvent.title;
+    document.getElementById('event-description').textContent = morningEvent.description;
+
+    eventOptions.replaceChildren();
+    for (const choice of morningEvent.choices) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'action-btn event-choice';
+        const { cost } = choice;
+        button.disabled = Boolean(cost && gameData[cost.resource] < cost.amount);
+        const label = document.createElement('strong');
+        label.textContent = choice.label;
+        const detail = document.createElement('span');
+        detail.textContent = button.disabled ? `${choice.detail} Недостаточно ресурсов.` : choice.detail;
+        button.append(label, detail);
+        button.addEventListener('click', () => {
+            if (eventPanel.hidden) return;
+            if (cost) gameData[cost.resource] -= cost.amount;
+            choice.apply();
+            eventPanel.hidden = true;
+            logElement.hidden = false;
+            announceWave();
+            updateUI();
+            gameData.isBusy = false;
+            setActionsEnabled(true);
+            document.querySelector('#action-panel .action-btn').focus();
+        });
+        eventOptions.appendChild(button);
+    }
+    logMessage(`Утреннее событие: ${morningEvent.title}.`);
+    eventPanel.hidden = false;
+    logElement.hidden = true;
+    eventTitle.focus();
 }
 
 // ===== Этап 6: Приказы во время ночи =====
@@ -403,11 +667,11 @@ const game = {
 
         // ===== Этап 2: Баланс и стоимость действий =====
         const actionCosts = {
-            supply: { mana: 5, supplies: 0, fragments: 0 },
+            supply: { mana: 0, supplies: 0, fragments: 0 },
             fortify: { mana: 15, supplies: 0, fragments: 0 },
             train: { mana: 10, supplies: 5, fragments: 0 },
-            rest: { mana: 0, supplies: 10, fragments: 0 },
-            upgradeWall: { mana: 0, supplies: 0, fragments: 10 },
+            rest: { mana: 0, supplies: 0, fragments: 0 },
+            upgradeWall: { mana: 0, supplies: 0, fragments: 22 + 8 * (gameData.upgrades.wallLevel-1) },
             buildTurret: { mana: 0, supplies: 0, fragments: 25 }
         };
 
@@ -436,11 +700,11 @@ const game = {
         setActionsEnabled(false);
 
         let actionMessage = "";
-        const before = { wall: gameData.wallHealth, mana: gameData.mana };
+        const before = { wall: gameData.wallHealth, mana: gameData.mana, supplies:gameData.supplies, guards:gameData.guardStrength };
 
         switch(type) {
             case 'supply':
-                const sGain = Math.floor(20 * multiplier);
+                const sGain = Math.max(4,Math.floor(24 * multiplier)-weatherTypes[plannedWave.weather].food);
                 gameData.supplies += sGain;
                 actionMessage = `Вы собрали припасы (+${sGain} Supplies). Эффективность: ${Math.round(multiplier * 100)}%`;
                 break;
@@ -461,8 +725,8 @@ const game = {
                 break;
             case 'upgradeWall':
                 gameData.upgrades.wallLevel++;
-                gameData.maxWallHealth += 50;
-                gameData.wallHealth += 50;
+                gameData.maxWallHealth += 16;
+                gameData.wallHealth += 16;
                 actionMessage = `Стены усилены до уровня ${gameData.upgrades.wallLevel}! Макс. здоровье: ${gameData.maxWallHealth}`;
                 break;
             case 'buildTurret':
@@ -488,46 +752,31 @@ const game = {
         sceneElement.classList.add('is-night');
         showFloatingText('Ночь', 'night', 50, 30);
 
-        const enemyPower = 15 + (gameData.day * 2);
-        
-        // Потребление провизии (1 ед. на каждые 10 ед. силы стражи)
-        const foodNeeded = Math.ceil(gameData.guardStrength / 10);
-        if (gameData.supplies >= foodNeeded) {
-            gameData.supplies -= foodNeeded;
-            logMessage(`Стражники съели ${foodNeeded} ед. провизии.`);
-        } else {
-            const eaten = gameData.supplies;
-            gameData.supplies = 0;
-            const penalty = Math.ceil((foodNeeded - eaten) * 2);
-            gameData.guardStrength = Math.max(0, gameData.guardStrength - penalty);
-            logMessage(`Провизии не хватило! Стражники голодают. Сила упала на ${penalty}.`);
-        }
-
-        // Расход маны на щит (10% от силы волны)
-        const manaCost = Math.floor(enemyPower * 0.1);
-        if (gameData.mana >= manaCost) {
-            gameData.mana -= manaCost;
-            logMessage(`Магический щит поглотил часть удара (Затрачено маны: ${manaCost}).`);
-        } else {
-            const usedMana = gameData.mana;
-            gameData.mana = 0;
-            logMessage(`Мана почти иссякла! Щит слабеет.`);
-        }
-
-        const defense = gameData.wallHealth + gameData.guardStrength;
-
+        const enemyPower=plannedWave.power;
+        const {garrisonNeeds,wardActive,shieldPaid,defense,wear,pillage}=forecast();
+        const shortage=Math.max(0,garrisonNeeds-gameData.supplies);
+        gameData.guardStrength=Math.max(0,gameData.guardStrength-2*shortage);
+        gameData.supplies=Math.max(0,gameData.supplies-garrisonNeeds-pillage);
+        gameData.mana-=shieldPaid+(wardActive?stances.ward.mana:0);
+        if(shortage)logMessage(`Стражники голодают. Не хватило ${shortage} провизии.`);
+        const caravanSupport=plannedWave.caravanSupport;
         logMessage(`Прибыла волна из Пустоты (Сила: ${enemyPower}). Ваша оборона: ${defense}`);
 
         // Враги подбегают к стенам
-        const enemies = await sendWave(enemyPower);
+        const enemies = await sendWave(plannedWave);
+        if (caravanSupport && enemies.length) {
+            fireCaravanBolts(enemies);
+            await wait(450);
+        }
 
-        if (defense >= enemyPower) {
+        const damage=Math.max(0,Math.ceil((enemyPower-defense)*.65))+wear;
+        if (!damage) {
             logMessage("Вы успешно отразили атаку!");
             gameData.fragments += 5;
             logMessage("Вы нашли 5 фрагментов среди обломков.");
             await playDefense(enemies, updateUI);
         } else {
-            const damage = enemyPower - defense;
+            if(defense>=enemyPower)gameData.fragments+=5;
             gameData.wallHealth -= damage;
             logMessage(`Стены повреждены! Получено урона: ${damage}`);
 
@@ -541,6 +790,7 @@ const game = {
 
         updateUI();
         sceneElement.classList.remove('is-night');
+        delete sceneElement.dataset.event;
 
         if (!gameData.isGameOver && !gameData.victory) {
             gameData.day += 1;
@@ -548,16 +798,17 @@ const game = {
                 gameData.victory = true;
                 logMessage("Вы выстояли все 30 дней! Вы победили!");
             } else {
-                // ===== Этап 7: Случайные события =====
-                if (Math.random() < 0.3) {
-                    const eventResult = triggerRandomEvent();
-                    logMessage(`Результат: ${eventResult}`);
-                }
-                
-                const nextEnemyPower = 15 + (gameData.day * 2);
+                // Длительная кампания требует смены приёмов, но прошлые сборы не истощают землю навсегда.
+                for(const key in gameData.actionCounts)gameData.actionCounts[key]=Math.max(0,gameData.actionCounts[key]-.65);
+                plannedWave = planWave(gameData.day);
                 logMessage(`--- День ${gameData.day} --- Наступил новый день.`);
-                logMessage(`Разведка сообщает: следующая волна будет иметь силу ${nextEnemyPower}.`);
                 showFloatingText(`День ${gameData.day}`, 'day', 50, 30);
+                updateUI();
+                if (gameData.day === 2 || gameData.day%4 === 0 || Math.random() < 0.27) {
+                    triggerRandomEvent();
+                    return;
+                }
+                announceWave();
             }
         }
 
@@ -571,5 +822,10 @@ const game = {
 };
 
 // Инициализация
+document.querySelectorAll('[data-stance]').forEach(button=>button.addEventListener('click',()=>{
+    if(gameData.isBusy||gameData.isGameOver||gameData.victory)return;
+    stance=button.dataset.stance;
+    updateForecast();
+}));
 logMessage("Добро пожаловать в Хранителя Алтаря...");
 updateUI();
