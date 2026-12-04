@@ -29,14 +29,7 @@
 Ссылка : (https://refiori.github.io/AltarGuardian/)[AltarGuardian]
 /
 
-/
-/
-/
-
-
-/
-//
-
+////////////////////////////////////////////////////
 
 вр
 к
